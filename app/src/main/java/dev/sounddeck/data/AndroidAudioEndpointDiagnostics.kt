@@ -22,6 +22,7 @@ internal class AndroidAudioEndpointDiagnostics(
     private val selected: BluetoothDevice,
     private val aliases: EndpointAliases,
     private val diagnostic: (String) -> Unit,
+    private val observation: (String, AudioRelation) -> Unit = { _, _ -> },
 ) {
     private fun emit(text: String) { runCatching { diagnostic("AUDIO_ENDPOINT $text") } }
 
@@ -61,6 +62,7 @@ internal class AndroidAudioEndpointDiagnostics(
         currentCoroutineContext().ensureActive()
         emit("profile=$name status=${result.first} durationMs=${(System.nanoTime() - started) / 1_000_000}")
         val snapshot = result.second
+        observation(name, snapshot?.relation(selected.address) ?: AudioRelation.UNKNOWN)
         if (snapshot == null) emit("profile=$name relation=unknown")
         else AudioEndpointDiagnostics.lines(snapshot, selected.address, aliases).forEach { emit("profile=$name $it") }
     }

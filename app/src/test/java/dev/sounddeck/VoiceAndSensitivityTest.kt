@@ -116,6 +116,22 @@ class VoiceAndSensitivityTest {
             assertArrayEquals(bytes(0xfc, 12, sensitivity.code, timeout), wire.commands[1])
         }
     }
+    @Test fun changingEndTimePreservesFreshSensitivityAndPreview() = runBlocking {
+        for (time in SpeakTimeout.entries) {
+            var s = state()
+            val wire = Wire().apply { settings = SpeakSettings(SpeakSensitivity.HIGH, 1) }
+            var applied = 0
+            MdrSession(wire, { s = s.receive(it, 1) }).useSession {
+                SonyController({ s }, {}, { applied++ }).execute(this, ControlAction.SpeakEndTime(time))
+            }
+            assertEquals(1, applied)
+            assertEquals(SpeakSettings(SpeakSensitivity.HIGH, time.code), s.speakSettings)
+            assertEquals(listOf(0xfa, 0xfc, 0xfa), wire.commands.map { it[0].u() })
+            assertEquals(false, s.speak)
+            assertEquals(1, s.speakPreview)
+        }
+    }
+
     @Test fun rejectedWritesAndChangedPreservedFieldNeverEmitSuccess() = runBlocking {
         for (action in listOf(ControlAction.VoiceFocus(), ControlAction.SpeakDetection(SpeakSensitivity.HIGH))) {
             var s = state()

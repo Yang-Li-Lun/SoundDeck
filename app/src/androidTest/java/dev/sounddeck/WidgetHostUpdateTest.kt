@@ -2,7 +2,10 @@ package dev.sounddeck
 
 import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetHostView
 import android.content.ComponentName
+import android.view.View
+import android.view.ViewTreeObserver
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -12,11 +15,89 @@ import dev.sounddeck.control.SoundDeckWidget
 import dev.sounddeck.data.ConnectionState
 import dev.sounddeck.data.HeadphoneState
 import dev.sounddeck.protocol.BatteryReading
+import dev.sounddeck.protocol.NoiseMode
+import dev.sounddeck.protocol.NoiseState
 import org.junit.Assert.*
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** Only the two temporary test-host IDs receive synthetic values; no repository state is changed. */
 class WidgetHostUpdateTest {
+    @Test fun modeIndicatorSlidesBetweenConfirmedPositionsInAnAttachedHost() {
+        val i = InstrumentationRegistry.getInstrumentation()
+        val c = i.targetContext
+        val info = AppWidgetManager.getInstance(c).installedProviders.single {
+            it.provider == ComponentName(c, SoundDeckWidget::class.java)
+        }
+        val ready = HeadphoneState(connection = ConnectionState.READY, functions = setOf(0x6b),
+            noiseSettled = true, noise = NoiseState(NoiseMode.ANC, 12, false, 0))
+        lateinit var host: AppWidgetHostView
+        fun update(state: HeadphoneState) = host.updateAppWidget(SoundDeckWidget.render(c, state, true))
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                host = AppWidgetHostView(activity)
+                host.setAppWidget(AppWidgetManager.INVALID_APPWIDGET_ID, info)
+                activity.setContentView(host, LinearLayout.LayoutParams(-1, (300 * c.resources.displayMetrics.density).toInt()))
+                update(ready)
+            }
+            i.waitForIdleSync()
+            val indicator = host.findViewById<View>(R.id.widget_mode_indicator)
+            val track = host.findViewById<LinearLayout>(R.id.widget_mode_motion)
+            val label = host.findViewById<View>(R.id.widget_ambient)
+            val ink = host.findViewById<View>(R.id.widget_ink_ambient)
+            i.runOnMainSync {
+                assertTrue(indicator.isShown && indicator.width > 0)
+                update(ready.copy(pending = "等待確認"))
+                assertEquals(0, indicator.left)
+                assertFalse(track.layoutTransition.isRunning)
+            }
+            fun change(mode: NoiseMode, target: Int) {
+                val frames = mutableListOf<Int>()
+                val offsets = mutableListOf<Int>()
+                val labelPos = IntArray(2)
+                val inkPos = IntArray(2)
+                val finished = CountDownLatch(1)
+                var start = 0
+                var end = 0
+                val draw = ViewTreeObserver.OnDrawListener {
+                    frames += indicator.left
+                    label.getLocationInWindow(labelPos)
+                    ink.getLocationInWindow(inkPos)
+                    offsets += inkPos[0] - labelPos[0]
+                    if (indicator.left == end && !track.layoutTransition.isChangingLayout) finished.countDown()
+                }
+                i.runOnMainSync {
+                    start = indicator.left
+                    end = host.findViewById<View>(target).left
+                    host.viewTreeObserver.addOnDrawListener(draw)
+                    update(ready.copy(noise = NoiseState(mode, 12, false, 1)))
+                }
+                finished.await(3, TimeUnit.SECONDS)
+                i.runOnMainSync {
+                    host.viewTreeObserver.removeOnDrawListener(draw)
+                    assertSame(indicator, host.findViewById(R.id.widget_mode_indicator))
+                    assertEquals("Final position: $frames", end, indicator.left)
+                    // Splitting a width into three integer columns and interpolating their bounds can round by a few pixels.
+                    assertTrue("Selected text drifted during $mode: $offsets", offsets.isNotEmpty() && offsets.all { it in -4..4 })
+                    if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                        assertTrue("Expected an intermediate position for $mode: $frames",
+                            frames.any { it > minOf(start, end) && it < maxOf(start, end) })
+                    }
+                }
+            }
+            change(NoiseMode.AMBIENT, R.id.widget_ambient)
+            change(NoiseMode.OFF, R.id.widget_off)
+            change(NoiseMode.ANC, R.id.widget_anc)
+            i.runOnMainSync {
+                update(ready.copy(noiseSettled = false))
+                assertFalse(indicator.isShown)
+                update(HeadphoneState())
+                assertFalse(indicator.isShown)
+            }
+        }
+    }
+
     @Test fun twoExistingHostsReceiveBatteryChangesAndUpdateAllClearsDisconnectedReadings() {
         val i=InstrumentationRegistry.getInstrumentation()
         val c=i.targetContext

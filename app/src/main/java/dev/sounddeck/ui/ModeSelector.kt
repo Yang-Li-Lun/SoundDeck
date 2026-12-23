@@ -1,5 +1,6 @@
 package dev.sounddeck.ui
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -22,8 +23,9 @@ import androidx.compose.ui.unit.IntOffset
 import dev.sounddeck.protocol.NoiseMode
 
 /** The indicator only follows a reported mode, never a pending tap. */
-@Composable fun ModeSelector(mode: NoiseMode?, enabled: Boolean, select: (NoiseMode) -> Unit) {
+@Composable fun ModeSelector(mode: NoiseMode?, enabled: Boolean, available: Boolean = enabled, select: (NoiseMode) -> Unit) {
     val modes = listOf(NoiseMode.ANC, NoiseMode.AMBIENT, NoiseMode.OFF)
+    val colors = MaterialTheme.colorScheme
     val height = (48 * LocalDensity.current.fontScale.coerceIn(1f, 2f)).dp
     BoxWithConstraints(Modifier.fillMaxWidth()) {
     if (maxWidth < 240.dp) {
@@ -32,13 +34,15 @@ import dev.sounddeck.protocol.NoiseMode
             .background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(4.dp).selectableGroup(),
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
             modes.forEach { item ->
+                val fill by animateColorAsState(if (mode == item) colors.primaryContainer else colors.surfaceContainerHigh,
+                    tween(FEEDBACK_MS), label = "modeFill")
                 Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(20.dp))
-                    .background(if (mode == item) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .background(fill)
                     .selectable(selected = mode == item, enabled = enabled, role = Role.RadioButton, onClick = { select(item) })
                     .testTag("mode_${item.name}").padding(horizontal = 8.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
                     Text(item.label, textAlign = TextAlign.Center, style = MaterialTheme.typography.labelLarge,
                         color = (if (mode == item) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant)
-                            .copy(alpha = if (enabled) 1f else .6f))
+                            .copy(alpha = if (available) 1f else .6f))
                 }
             }
         }
@@ -58,7 +62,7 @@ import dev.sounddeck.protocol.NoiseMode
                     Text(item.label, Modifier.padding(horizontal = 2.dp), textAlign = TextAlign.Center,
                         style = MaterialTheme.typography.labelLarge,
                         color = (if (mode == item) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant)
-                            .copy(alpha = if (enabled) 1f else .6f))
+                            .copy(alpha = if (available) 1f else .6f))
                 }
             }
         }

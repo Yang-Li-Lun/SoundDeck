@@ -1,7 +1,9 @@
 param([string]$Serial='emulator-5582', [string]$EvidenceDirectory='evidence/0.6.0/screenshots', [string[]]$ScenarioNames=@())
 $ErrorActionPreference='Stop'
 $projectRoot=Split-Path $PSScriptRoot -Parent
-if ($Serial -ne 'emulator-5582' -or ((& adb -s $Serial emu avd name) -join "`n") -notmatch '(?m)^SoundDeck_Api36\s*$') { throw 'Only the SoundDeck test AVD is allowed.' }
+if ($Serial -cne 'emulator-5582') { throw 'Only the SoundDeck test AVD is allowed.' }
+$avd = & adb -s $Serial emu avd name
+if ($LASTEXITCODE -ne 0 -or $avd -cnotcontains 'SoundDeck_Api36') { throw 'Only the SoundDeck test AVD is allowed.' }
 $evidenceRoot=[IO.Path]::GetFullPath((Join-Path $projectRoot $EvidenceDirectory))
 if(!$evidenceRoot.StartsWith($projectRoot+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)){throw 'Evidence must remain in this project'}
 New-Item -ItemType Directory -Force $evidenceRoot | Out-Null
@@ -91,7 +93,7 @@ try {
         $cancel=Find-Node $dialog '取消'
         if(!$cancel){throw 'Device dialog dismiss control missing'}
         Tap-Node $cancel
-        $end=Scroll-End ($scenario.Name+'-listening-bottom'); if(!(Find-Node $end 'Speak-to-Chat')){throw 'Listening end missing'}; Save-Screen ($scenario.Name+'-listening-bottom')
+        $end=Scroll-End ($scenario.Name+'-listening-bottom'); if(!(Find-Node $end '停止說話後結束')){throw 'Listening end missing'}; Save-Screen ($scenario.Name+'-listening-bottom')
         $ui=Read-Ui ($scenario.Name+'-listening-bottom')
         Tap-Node (Find-Node $ui '音效')
         $ui=Read-Ui ($scenario.Name+'-effects'); Save-Screen ($scenario.Name+'-effects')

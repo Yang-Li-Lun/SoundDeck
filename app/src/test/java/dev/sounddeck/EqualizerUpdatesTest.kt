@@ -60,10 +60,11 @@ class EqualizerUpdatesTest {
         assertEquals(listOf(target(5)),applied)
     }
 
-    @Test fun capabilityGateAllowsStandardPresetAndKeepsCurrentCustomSlot() {
+    @Test fun capabilityGateRequiresAnEditableReportedPreset() {
         val state=HeadphoneState(connection=ConnectionState.READY,functions=setOf(0x50),eqAvailable=true,
-            eq=SonyEvent.Equalizer(0x10,List(6){10}),
+            eq=SonyEvent.Equalizer(0xa1,List(6){10}),
             eqCapability=SonyEvent.EqCapability(6,21,listOf(EqPreset(0x10,""),EqPreset(0xa1,""),EqPreset(0xa2,""))))
+        assertFalse(state.copy(eq=SonyEvent.Equalizer(0x10,List(6){10})).canAdjustEqBands)
         assertTrue(state.canAdjustEqBands); assertEquals(0xa1,state.customEqPreset)
         assertEquals(0xa2,state.copy(eq=SonyEvent.Equalizer(0xa2,List(6){10})).customEqPreset)
         assertFalse(state.copy(pending="DSEE").canAdjustEqBands)

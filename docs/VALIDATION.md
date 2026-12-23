@@ -1,4 +1,34 @@
-# v0.15.1 驗證範圍
+# SoundDeck 驗證紀錄
+
+## 2026-12-21　本機規則驗證
+
+Windows、JDK 21。執行 `./tools/build.ps1`，162 項 JVM 測試通過，Debug 建置成功，Lint 為 0 錯誤、56 警告。另執行 `:app:verifyReleaseOfflineManifest`，未建置或發布 Release。
+
+| 檢查 | 隔離反例與結果 |
+| --- | --- |
+| VerifyOfflineManifest | Debug、Release 的合併 Manifest 均通過。將三份測試 XML 分別加入 SDK 23 網路權限、改用無障礙服務綁定權限、開啟備份，同一檢查逐一拒絕。 |
+| ProjectContractTest | JDK jdeps 檢查根套件、ui、control 的直接類別依賴。在測試 JAR 加入持有 SonyController 的 ui.Probe，測試指出該依賴。另核對原始碼與 assets 的告知文字及 MIT 來源，未驗證最終 APK 內容。 |
+| BatteryAnalysisTest | 測試 JAR 將 HeadphoneState 的期限從 180 秒縮為 120 秒，179,999 毫秒時已讀不到 0%，測試失敗。左右耳共用一筆回報時間，與盒分開計時。 |
+| 模擬器腳本 | 原 test-emulator 僅查序號，其他 AVD 可通過。原 Launcher 在 Python -O 下跳過斷言。改後兩支 PowerShell 腳本均拒絕錯誤 AVD 和非零退出碼，Launcher 拒絕錯誤 AVD 及 -O。使用模擬 ADB，未操作裝置。 |
+
+控制回讀、降噪切換與重連分別由 ControllerDiagnosticsTest、NoiseSettledTest、SessionRecoveryTest 覆蓋。以上反例驗證檢查能攔截指定錯誤，未量測提示文字對模型成功率的影響。直接依賴檢查無法排除間接繞路，模擬結果也無法確認實機音訊與聲學效果。
+
+## v0.16.1 耳機觸控
+
+2026-11-25，Android 36 專案模擬器上的介面測試確認，耳機觸控頁已移除 30 秒練習入口，仍可操作左右耳配置中的左耳選單、輕按降噪組合、連續點按選項及聆聽頁的 Speak-to-Chat 結束時間。測試使用模擬耳機狀態，實體 WF-1000XM5 的操作仍待驗證。
+
+本機 JVM 測試 151 項通過，Release lint 為 0 errors、37 warnings。Release APK 的套件為 `dev.sounddeck`，versionCode 18。`apksigner verify` 核對簽署憑證與本機 v0.16.0 相同，交付檔 SHA-256 為 `2a5bf4ef16592359b86e15e90bf754e12a963c9c53fa9bda5cb1e51a2a63ced2`。
+
+## v0.16.0 觸控與 Speak-to-Chat
+
+2026-11-25，本機 Windows、JDK 21、Android SDK 36。Release APK 的套件為 `dev.sounddeck`，versionCode 17，versionName 0.16.0。`apksigner verify` 驗證通過，簽署憑證 SHA-256 與本機 v0.15.1 Release 相同。交付 APK SHA-256 為 `1b01d0695d336757c619d29b015b3c57130ad308c27492d751a6761e9899fd68`。
+
+- JVM 共 153 項通過。新增案例涵蓋兩種配置協定、長度與重複鍵檢查、耳側順序、保留其他手勢、兩耳共用配置、降噪循環回讀不符，以及四檔 Speak-to-Chat 結束時間。模擬耳機亦驗證 Table 2 的練習開始、辨識通知及結束；不支援或已有練習時不送控制命令。
+- Android 36 專案模擬器使用模擬耳機狀態。控制介面與自適應版面共 19 個不同案例通過。完成共用配置選項檢查後，再以最終 Debug APK 複測一項，涵蓋結束時間、左耳指派、降噪組合、連點選項及練習回饋。
+- Debug、Android 測試及 Release APK 均建置成功。Release lint 為 0 errors、37 warnings。
+- 本版本的耳機實際能力清單、設定寫入、音量方向、點按辨識與語音結束時機仍待實體 WF-1000XM5 對照驗證。
+
+## v0.15.1 驗證範圍
 
 2026-10-30，基於 v0.15.0，versionName `0.15.1`／versionCode `16`。環境為本機 Windows、JDK 21.0.11、SDK Platform 36／Build Tools 36.0.0、專案專用 Android 36 模擬器 `SoundDeck_Api36`。2026-10-31 的發布沿用此 APK 與已通過的驗證結果；未新增實體耳機或原手機驗證證據。
 

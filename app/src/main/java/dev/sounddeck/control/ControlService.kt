@@ -14,7 +14,15 @@ import dev.sounddeck.protocol.ControlPreference
 import dev.sounddeck.repository
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
+
+// The widget, tile and notification use confirmed settings. Band edits and packet timestamps
+// alone do not change any of these surfaces.
+internal fun HeadphoneState.sameShortcutDisplay(other: HeadphoneState) =
+    connection == other.connection && pending == other.pending && earConnection == other.earConnection &&
+        left == other.left && right == other.right && case == other.case &&
+        noise == other.noise && noiseSettled == other.noiseSettled && noiseControlsAvailable == other.noiseControlsAvailable &&
+        eq?.preset == other.eq?.preset && eqCapability?.presets == other.eqCapability?.presets &&
+        eqControlsAvailable == other.eqControlsAvailable
 
 class ControlService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -48,7 +56,7 @@ class ControlService : Service() {
             else -> ShortcutActions.resolve(intent?.action,intent?.getIntExtra("level",-1) ?: -1,repository.state.value.noise?.mode)?.let(repository::submit)
         }
         if (observer == null) observer = scope.launch {
-            repository.state.map { it.copy(diagnostics = emptyList(), diagnosticsDropped = 0) }.distinctUntilChanged().collect { state ->
+            repository.state.distinctUntilChanged(HeadphoneState::sameShortcutDisplay).collect { state ->
                 SoundDeckWidget.updateAll(this@ControlService)
                 NoiseTileService.refresh(this@ControlService)
                 if (state.connection in listOf(ConnectionState.ERROR, ConnectionState.INTERRUPTED, ConnectionState.DISCONNECTED)) stopSelf()

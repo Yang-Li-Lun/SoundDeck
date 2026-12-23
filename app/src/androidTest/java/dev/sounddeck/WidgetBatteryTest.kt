@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.drawable.LayerDrawable
+import android.view.View
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.TextView
@@ -17,6 +18,34 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WidgetBatteryTest {
+    @Test fun dockedEarHidesBatteryEvenAfterAnotherBatteryPacket() {
+        val i = InstrumentationRegistry.getInstrumentation()
+        i.runOnMainSync {
+            val c = i.targetContext
+            for (expanded in listOf(false, true)) {
+                var state = HeadphoneState(connection = ConnectionState.READY, functions = setOf(0x11))
+                val root = SoundDeckWidget.render(c, state, expanded).apply(c, FrameLayout(c))
+                fun receive(vararg bytes: Int) {
+                    state = state.receive(requireNotNull(SonyProtocol.parse(ByteArray(bytes.size) { bytes[it].toByte() })), 1)
+                }
+                for ((left, right) in listOf(1 to 0, 0 to 1, 1 to 1)) {
+                    receive(0x15, 1, left, right)
+                    receive(0x25, 1, 72 * left, 0, 64 * right, 0)
+                    SoundDeckWidget.render(c, state, expanded).reapply(c, root)
+                    fun checkEar(id: Int, icon: Int, connected: Int, percent: Int) {
+                        val visibility = if (connected == 1) View.VISIBLE else View.INVISIBLE
+                        val label = root.findViewById<TextView>(id)
+                        assertEquals(visibility, label.visibility)
+                        assertEquals(visibility, root.findViewById<View>(icon).visibility)
+                        if (connected == 1) assertEquals("$percent%", label.text.toString())
+                    }
+                    checkEar(R.id.widget_left, R.id.widget_left_battery, left, 72)
+                    checkEar(R.id.widget_right, R.id.widget_right_battery, right, 64)
+                }
+            }
+        }
+    }
+
     @Test fun allPercentagesFillContinuouslyWithFixedOutlineAndStrictLowBatteryBoundary() {
         val i = InstrumentationRegistry.getInstrumentation()
         i.runOnMainSync {

@@ -19,6 +19,7 @@
 !/docs/LE_AUDIO.md
 !/docs/DEVICE_TEST.md
 !/docs/VALIDATION.md
+!/docs/DEVELOPMENT_LOG.md
 !/docs/LICENSING.md
 /tools/*
 !/tools/build.ps1

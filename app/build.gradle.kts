@@ -1,3 +1,7 @@
+import com.android.build.api.artifact.SingleArtifact
+import javax.xml.parsers.DocumentBuilderFactory
+import org.w3c.dom.Element
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
@@ -10,8 +14,8 @@ android {
         applicationId = "dev.sounddeck"
         minSdk = 26
         targetSdk = 36
-        versionCode = 16
-        versionName = "0.15.1"
+        versionCode = 22
+        versionName = "0.17.3"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures { compose = true; buildConfig = true }
@@ -61,5 +65,46 @@ val generateDebugKey by tasks.registering(Exec::class) {
         "CN=Android Debug,O=Android,C=US", "-keyalg", "RSA", "-keysize", "2048", "-validity", "10000")
 }
 tasks.matching { it.name == "validateSigningDebug" }.configureEach { dependsOn(generateDebugKey) }
+
+abstract class VerifyOfflineManifest : DefaultTask() {
+    @get:InputFile abstract val manifest: RegularFileProperty
+
+    @TaskAction fun verify() {
+        val factory = DocumentBuilderFactory.newInstance().apply {
+            isNamespaceAware = true
+            setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+        }
+        val nodes = factory.newDocumentBuilder().parse(manifest.get().asFile).getElementsByTagName("*")
+        val allowed = setOf("BLUETOOTH", "BLUETOOTH_CONNECT", "POST_NOTIFICATIONS",
+            "FOREGROUND_SERVICE", "FOREGROUND_SERVICE_CONNECTED_DEVICE").map { "android.permission.$it" } +
+            "dev.sounddeck.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+        val androidNs = "http://schemas.android.com/apk/res/android"
+        for (i in 0 until nodes.length) {
+            val node = nodes.item(i) as Element
+            val name = node.getAttributeNS(androidNs, "name")
+            if (node.tagName.startsWith("uses-permission")) {
+                check(name in allowed) { "Unexpected permission in merged manifest: $name" }
+            }
+            if (node.tagName == "application") {
+                check(node.getAttributeNS(androidNs, "allowBackup") == "false") { "Disable application backup" }
+            }
+            if (node.tagName == "service") {
+                check(node.getAttributeNS(androidNs, "permission") != "android.permission.BIND_ACCESSIBILITY_SERVICE") {
+                    "Accessibility service forbidden: $name"
+                }
+            }
+        }
+    }
+}
+
+androidComponents.onVariants { variant ->
+    val suffix = variant.name.replaceFirstChar { it.uppercaseChar() }
+    val merged = variant.artifacts.get(SingleArtifact.MERGED_MANIFEST)
+    val verify = tasks.register<VerifyOfflineManifest>("verify${suffix}OfflineManifest") {
+        manifest.set(merged)
+    }
+    tasks.matching { it.name in setOf("assemble$suffix", "lint$suffix", "test${suffix}UnitTest") }
+        .configureEach { dependsOn(verify) }
+}
 
 

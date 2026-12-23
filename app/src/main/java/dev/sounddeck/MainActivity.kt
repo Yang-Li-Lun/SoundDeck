@@ -25,12 +25,21 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import dev.sounddeck.control.*
 import dev.sounddeck.data.*
 import dev.sounddeck.protocol.ControlPreference
 import dev.sounddeck.ui.SoundDeckScreen
 import dev.sounddeck.ui.SoundDeckTheme
+import dev.sounddeck.ui.dialogEntrance
+
+// Diagnostic exports read the original repository state. These fields have no on-screen representation.
+internal fun HeadphoneState.displayState() = copy(
+    updatedAt = null, batteryUpdatedAt = null, earsElapsed = null, caseElapsed = null,
+    diagnostics = emptyList(), diagnosticsDropped = 0,
+)
 
 class MainActivity : ComponentActivity() {
     private var automaticJob: Job? = null
@@ -63,7 +72,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            val state by repository.state.collectAsStateWithLifecycle()
+            val display = remember { repository.state.map { it.displayState() }.distinctUntilChanged() }
+            val state by display.collectAsStateWithLifecycle(remember { repository.state.value.displayState() })
             SoundDeckTheme {
                 val windowSize = LocalWindowInfo.current.containerSize
                 val shortDialog = with(LocalDensity.current) { windowSize.height.toDp() } < 480.dp
@@ -84,7 +94,8 @@ class MainActivity : ComponentActivity() {
                         onDismissApplied = repository::dismissAppliedSetting, onLicenses = { showLicenses = true })
                 if (showLicenses) {
                     val notices = remember { assets.open("THIRD_PARTY_NOTICES.txt").bufferedReader().use { it.readText() } }
-                    AlertDialog(onDismissRequest = { showLicenses = false }, title = if (shortDialog) null else { { Text("開源授權") } },
+                    AlertDialog(modifier = Modifier.dialogEntrance(), onDismissRequest = { showLicenses = false },
+                        title = if (shortDialog) null else { { Text("開源授權") } },
                         text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             if (shortDialog) Text("開源授權", style = MaterialTheme.typography.titleLarge)
                             Text(notices, style = MaterialTheme.typography.bodySmall)
@@ -94,11 +105,11 @@ class MainActivity : ComponentActivity() {
                 if (showDevices) {
                     val devices = remember(resumeGeneration, showDevices) { repository.pairedDevices() }
                     var preference by remember { mutableStateOf(repository.controlPreference) }
-                    AlertDialog(onDismissRequest = { showDevices = false }, title = if (shortDialog) null else { { Text("選擇已配對的耳機") } },
+                    AlertDialog(modifier = Modifier.dialogEntrance(), onDismissRequest = { showDevices = false },
+                        title = if (shortDialog) null else { { Text("選擇已配對的耳機") } },
                         text = {
                             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 if (shortDialog) Text("選擇已配對的耳機", style = MaterialTheme.typography.titleLarge)
-                                Text("選擇配對記錄與控制通道；音訊設定保持不變。")
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                     ControlPreference.entries.forEach { option ->
                                         FilterChip(selected = preference == option, onClick = { preference = option }, label = { Text(option.label) })

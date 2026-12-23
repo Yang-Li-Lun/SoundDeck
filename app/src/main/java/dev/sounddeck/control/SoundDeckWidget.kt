@@ -8,6 +8,7 @@ import android.content.Context
 import android.os.Build
 import android.os.Bundle
 import android.util.SizeF
+import android.view.View
 import android.widget.RemoteViews
 import dev.sounddeck.R
 import dev.sounddeck.data.HeadphoneState
@@ -42,8 +43,11 @@ class SoundDeckWidget : AppWidgetProvider() {
             commandIntent: (String, Int) -> PendingIntent = { action, level -> ControlService.pending(context,action,level) }): RemoteViews {
             val view = RemoteViews(context.packageName, if (expanded) R.layout.sounddeck_widget_expanded else R.layout.sounddeck_widget)
             view.setTextViewText(R.id.widget_status, if (state.pending != null) "等待確認"
-                else if (state.ready && state.noiseSettled == false) "切換中" else state.connection.label)
-            fun battery(textId: Int, iconId: Int, name: String, reading: BatteryReading?) {
+                else if (state.ready && state.noiseSettled == false) "切換中" else state.connectionLabel)
+            fun battery(textId: Int, iconId: Int, name: String, reading: BatteryReading?, link: EarLink? = null) {
+                val visibility = if (state.ready && link == EarLink.DISCONNECTED) View.INVISIBLE else View.VISIBLE
+                view.setViewVisibility(textId, visibility)
+                view.setViewVisibility(iconId, visibility)
                 // Only verified, current-session values may be presented as a battery reading.
                 val percent = reading?.percent?.takeIf { state.ready && it in 0..100 }
                 val value = percent?.let { "$it%" } ?: "--%"
@@ -58,9 +62,9 @@ class SoundDeckWidget : AppWidgetProvider() {
                 view.setInt(iconId,"setImageLevel",(percent ?: 0) * 100)
                 view.setInt(iconId,"setColorFilter",color)
             }
-            battery(R.id.widget_left,R.id.widget_left_battery,"左耳",state.left)
+            battery(R.id.widget_left,R.id.widget_left_battery,"左耳",state.left,state.earConnection?.left)
             battery(R.id.widget_case,R.id.widget_case_battery,"充電盒",state.case)
-            battery(R.id.widget_right,R.id.widget_right_battery,"右耳",state.right)
+            battery(R.id.widget_right,R.id.widget_right_battery,"右耳",state.right,state.earConnection?.right)
             // Only these small targets open the App. No clickable root/elevation on the whole Widget.
             view.setOnClickPendingIntent(R.id.widget_title,ControlService.openApp(context))
             view.setOnClickPendingIntent(R.id.widget_status,ControlService.openApp(context))
@@ -69,23 +73,39 @@ class SoundDeckWidget : AppWidgetProvider() {
                 if (Build.VERSION.SDK_INT >= 31) view.setColor(id,"setTextColor",resource)
                 else view.setTextColor(id,context.getColor(resource))
             }
-            fun control(id: Int, action: String, enabled: Boolean, level: Int = -1) {
+            // The status shows the temporary lock. Keep confirmed controls visually stationary.
+            fun control(id: Int, action: String, available: Boolean, level: Int = -1) {
                 view.setOnClickPendingIntent(id,commandIntent(action,level))
-                view.setBoolean(id,"setEnabled",enabled)
-                textColor(id,if (enabled) R.color.widget_text else R.color.widget_disabled)
+                view.setBoolean(id,"setEnabled",available && state.pending == null)
+                textColor(id,if (available) R.color.widget_text else R.color.widget_disabled)
+            }
+            val reportedMode = state.confirmedNoise?.mode.takeIf { state.ready }
+            view.setViewVisibility(R.id.widget_mode_motion, if (reportedMode == null) View.INVISIBLE else View.VISIBLE)
+            if (reportedMode != null) {
+                // Show incoming slots first so the host can move the indicator immediately in either direction.
+                val slots = listOf(
+                    R.id.widget_mode_before_one to (reportedMode != NoiseMode.ANC),
+                    R.id.widget_mode_before_two to (reportedMode == NoiseMode.OFF),
+                    R.id.widget_mode_after_one to (reportedMode != NoiseMode.OFF),
+                    R.id.widget_mode_after_two to (reportedMode == NoiseMode.ANC),
+                    R.id.widget_ink_after_one to (reportedMode != NoiseMode.ANC),
+                    R.id.widget_ink_after_two to (reportedMode == NoiseMode.OFF),
+                    R.id.widget_ink_before_one to (reportedMode != NoiseMode.OFF),
+                    R.id.widget_ink_before_two to (reportedMode == NoiseMode.ANC),
+                )
+                slots.forEach { (id, visible) -> if (visible) view.setViewVisibility(id, View.VISIBLE) }
+                slots.forEach { (id, visible) -> if (!visible) view.setViewVisibility(id, View.GONE) }
             }
             listOf(Triple(R.id.widget_anc,NoiseMode.ANC,ControlService.ANC),
                 Triple(R.id.widget_ambient,NoiseMode.AMBIENT,ControlService.AMBIENT),
                 Triple(R.id.widget_off,NoiseMode.OFF,ControlService.OFF)).forEach { (id,mode,action) ->
-                control(id,action,state.canControlNoise)
-                val selected = state.ready && state.confirmedNoise?.mode == mode
-                view.setInt(id,"setBackgroundResource",if (selected) R.drawable.widget_button_selected else android.R.color.transparent)
+                control(id,action,state.noiseControlsAvailable)
+                val selected = reportedMode == mode
                 view.setTextViewText(id, mode.label)
-                if (selected) textColor(id,R.color.widget_on_selected)
                 view.setContentDescription(id,mode.label + (if (selected) "，目前模式" else "") + (if (!state.canControlNoise) "，暫不可操作" else ""))
             }
             val level = state.noise?.level?.takeIf { it in 1..20 }
-            val ambient = state.canControlNoise && state.noise?.mode == NoiseMode.AMBIENT
+            val ambient = state.noiseControlsAvailable && state.noise?.mode == NoiseMode.AMBIENT
             // The track ends at the centre of stop 20 (95% of the row).
             // (level - 1) / 19 aligns every even stop and retains odd intermediate positions.
             view.setProgressBar(R.id.widget_track,19,(level ?: 1)-1,false)
@@ -99,16 +119,16 @@ class SoundDeckWidget : AppWidgetProvider() {
                     if (selected) R.drawable.widget_tick_selected else R.drawable.widget_tick_mark)
                 view.setFloat(tickMarkIds[index],"setAlpha",if (ambient) 1f else .35f)
                 if (ambient && selected) textColor(id,R.color.widget_selected)
-                view.setContentDescription(id,"環境聲音強度 $target" + (if (selected) "，目前強度" else "") + (if (!ambient) "，暫不可操作" else ""))
+                view.setContentDescription(id,"環境聲音強度 $target" + (if (selected) "，目前強度" else "") + (if (!ambient || state.pending != null) "，暫不可操作" else ""))
             }
             val current = state.eq?.let { eq -> state.eqCapability?.presets?.firstOrNull { it.id == eq.preset }?.displayName ?: EqPresetNames.label(eq.preset) }
             view.setTextViewText(R.id.widget_eq,current ?: "—")
             view.setContentDescription(R.id.widget_eq,"目前 EQ：${current ?: "尚未回報"}")
-            val eqEnabled = state.canControlEq && !state.eqCapability?.presets.isNullOrEmpty()
+            val eqAvailable = state.eqControlsAvailable && !state.eqCapability?.presets.isNullOrEmpty()
             listOf(R.id.widget_eq_previous to ControlService.EQ_PREVIOUS, R.id.widget_eq_next to ControlService.EQ_NEXT).forEach { (id, action) ->
-                control(id,action,eqEnabled)
+                control(id,action,eqAvailable)
                 view.setInt(id,"setBackgroundResource",android.R.color.transparent)
-                view.setContentDescription(id,(if (id == R.id.widget_eq_previous) "上一個 EQ 預設" else "下一個 EQ 預設") + (if (!eqEnabled) "，暫不可操作" else ""))
+                view.setContentDescription(id,(if (id == R.id.widget_eq_previous) "上一個 EQ 預設" else "下一個 EQ 預設") + (if (!eqAvailable || state.pending != null) "，暫不可操作" else ""))
             }
             return view
         }

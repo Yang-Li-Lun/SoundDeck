@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_modes" android:layout_width="match_parent" android:layout_height="48dp"
+    android:background="@drawable/widget_button" android:padding="0dp">
+
+    <!-- Stationary labels own all touch targets and accessibility descriptions. -->
+    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="horizontal">
+        <TextView android:id="@+id/widget_anc" style="@style/Widget.SoundDeck.Mode" android:text="@string/anc" />
+        <TextView android:id="@+id/widget_ambient" style="@style/Widget.SoundDeck.Mode" android:text="@string/ambient" />
+        <TextView android:id="@+id/widget_off" style="@style/Widget.SoundDeck.Mode" android:text="@string/off" />
+    </LinearLayout>
+
+    <LinearLayout android:id="@+id/widget_mode_motion"
+        android:layout_width="match_parent" android:layout_height="match_parent"
+        android:orientation="horizontal" android:visibility="invisible"
+        android:animateLayoutChanges="true" android:importantForAccessibility="noHideDescendants">
+        <ImageView android:id="@+id/widget_mode_before_one" style="@style/Widget.SoundDeck.Slot" android:visibility="gone" />
+        <ImageView android:id="@+id/widget_mode_before_two" style="@style/Widget.SoundDeck.Slot" android:visibility="gone" />
+        <LinearLayout android:id="@+id/widget_mode_indicator" style="@style/Widget.SoundDeck.Slot"
+            android:orientation="horizontal" android:gravity="center_horizontal" android:padding="0dp"
+            android:clipToOutline="true" android:weightSum="1" android:background="@drawable/widget_button_selected">
+            <!-- The clipped strip is five cells wide. Its two empty cells move opposite to the
+                 pill so the selected ink stays aligned with the stationary labels as it slides. -->
+            <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="5"
+                android:orientation="horizontal" android:animateLayoutChanges="true">
+                <ImageView android:id="@+id/widget_ink_before_one" style="@style/Widget.SoundDeck.Slot" />
+                <ImageView android:id="@+id/widget_ink_before_two" style="@style/Widget.SoundDeck.Slot" />
+                <TextView android:id="@+id/widget_ink_anc" style="@style/Widget.SoundDeck.Mode" android:text="@string/anc" android:textColor="@color/widget_on_selected" />
+                <TextView android:id="@+id/widget_ink_ambient" style="@style/Widget.SoundDeck.Mode" android:text="@string/ambient" android:textColor="@color/widget_on_selected" />
+                <TextView android:id="@+id/widget_ink_off" style="@style/Widget.SoundDeck.Mode" android:text="@string/off" android:textColor="@color/widget_on_selected" />
+                <ImageView android:id="@+id/widget_ink_after_one" style="@style/Widget.SoundDeck.Slot" android:visibility="gone" />
+                <ImageView android:id="@+id/widget_ink_after_two" style="@style/Widget.SoundDeck.Slot" android:visibility="gone" />
+            </LinearLayout>
+        </LinearLayout>
+        <ImageView android:id="@+id/widget_mode_after_one" style="@style/Widget.SoundDeck.Slot" />
+        <ImageView android:id="@+id/widget_mode_after_two" style="@style/Widget.SoundDeck.Slot" />
+    </LinearLayout>
+</FrameLayout>

@@ -1,6 +1,6 @@
 # 協定依據與範圍
 
-SoundDeck v0.10.0 僅採用下列可追溯的 MDR v2 Table 1 格式；官方功能清單不等於公開控制協定。
+SoundDeck 的耳機設定使用 MDR v2 Table 1。
 
 ## 來源
 
@@ -30,10 +30,13 @@ BLE 使用精確 Sony MDR service／TX／RX UUID，公開 Android GATT API，沿
 |---|---|---|
 | 降噪／環境聲音 | `6B` | `66/68/67/69`, subtype `17`, 七位元組格式 |
 | 左右耳／盒電量 | `21/22` 或 `29/2A` | `22/—/23/25`, subtype `01/02` 或 `09/0A`；百分比、充電狀態及 threshold 分別解析 |
+| 左右耳連線狀態 | `11` | GET `12 01`，RET/NTFY `13/15 01 L R`；每側 `00` 未連線、`01` 已連線、`FF` 未知。此欄位不表示是否佩戴或在盒內。 |
 | EQ | `50` | `56/58/57/59`, subtype `00`；`50/51` 能力、`52/53/55` 可用狀態 |
 | DSEE | `E2` | `E6/E8/E7/E9`, subtype `01`；`E2/E3/E5` 可用狀態 |
 | Speak-to-Chat Type 2 | `FC` | `F6/F8/F7/F9`, subtype `0C` |
-| Speak-to-Chat 偵測靈敏度 | `FC` | `FA/FC/FB/FD`, subtype `0C`，四位元組延伸參數 |
+| Speak-to-Chat 偵測靈敏度與結束時間 | `FC` | `FA/FC/FB/FD`, subtype `0C`，四位元組延伸參數 |
+| 左右耳配置與動作 | `F3` 或 `FE` | subtype `03` 或 `0E`。能力 `F0/F1`、可用狀態 `F2/F3/F5`、配置 `F6/F8/F7/F9`、自訂動作 `FA/FC/FB/FD` |
+| 獨立降噪循環 | `69` | `66/68/67/69`，subtype `30` |
 | 音訊編碼顯示 | `12` | `12/—/13/15`, subtype `02` |
 
 Sony 的布林值並不統一：DSEE Auto 為 `01`，Speak-to-Chat On 為 `00`。環境強度只有環境聲音模式可調，無虛構 ANC 強度。EQ 六段值依上游映射以 10 為中點；不支援格式不提供自訂滑桿。電量 `0` 是有效值，超出 0–100 或未知讀數不轉成 0；unknown charging 也保留未知。
@@ -59,12 +62,16 @@ App 聚焦人聲使用 `6B / subtype 17`。切換前先 `66 17` 取得最新回�
 靈敏度依固定上游 commit `6f6101fd35454a95edad4d263cf7f7999ac55b77`：
 
 - `ProtocolV2.hpp`：`SMART_TALKING_MODE_TYPE2 = FC`。
-- `ProtocolV2T1.hpp`：`DetectSensitivity` 為 `00 AUTO`、`01 HIGH`、`02 LOW`；`SystemGetExtParam` 為 `FA type`，Type 2 的 RET／SET／NTFY 為 `FB/FC/FD 0C sensitivity modeOutTime`。`ModeOutTime` 只接受 `00..03`，SoundDeck 不提供結束時間編輯。
+- `ProtocolV2T1.hpp`：`DetectSensitivity` 為 `00 AUTO`、`01 HIGH`、`02 LOW`。Type 2 的 RET／SET／NTFY 為 `FB/FC/FD 0C sensitivity modeOutTime`。`ModeOutTime` 的 `00..03` 依序為短、標準、長與手動結束。秒數依[上游標示](https://github.com/mos9527/SonyHeadphonesClient/blob/6f6101fd35454a95edad4d263cf7f7999ac55b77/client/I18N/Default.cpp#L22-L25)。
 - `HeadphonesV2.cpp` 的初始化只在宣告 Type 2 時讀取延伸參數；寫入使用 `SystemSetExtParamSmartTalkingModeType2`。`HeadphonesV2T1.cpp` 將延伸回覆的 sensitivity 與 modeOutTime 分別儲存。
 - [上游 WF-1000XM5 6.1.0 擷取](https://github.com/mos9527/SonyHeadphonesClient/blob/6f6101fd35454a95edad4d263cf7f7999ac55b77/tests/WF-1000XM5-6.1.0/mdr-packet-1785749665111-000085-rx.type-DATA_MDR-0c.seq-01.cmd-SYSTEM_RET_EXT_PARAM-fb.bin)：完整 frame `3E 0C 01 00 00 00 04 FB 0C 00 00 18 3C`，payload `FB 0C 00 00`，證實該上游耳機曾回報 AUTO。這是上游 RX 證據，不是本版寫入驗收。
 - Sony [Speak-to-Chat 說明](https://helpguide.sony.net/mdr/2963/v1/zh-tw/contents/TP1000783392.html) 說明高／低靈敏度及可調整語音偵測，但沒有提供 wire format。
 
-App 只在 `FC` 能力及有效回報後啟用三個已知選項。沒有本機預設，也不從 `preview` 推導靈敏度。每次操作為 `FA 0C` → `FC 0C requested freshTimeout` → `FA 0C`，靈敏度與保留的 timeout 都相符才成功；不送 `F8`，不變更 Speak-to-Chat 開關或 preview。`FD` 外部通知亦更新實際狀態。未知 subtype、長度、列舉值均拒絕；逾時或不支援回覆沿用 Session 停止控制的政策。
+每次編輯先以 `FA 0C` 讀取兩欄的目前值，只改所選欄位，以 `FC 0C` 寫入，再以 `FA 0C` 核對兩欄。`FD` 通知更新實際狀態。開關與 preview 使用獨立的設定封包。
+
+## 耳機觸控
+
+左右耳從能力表的 key 與感應器類型辨識，寫入配置清單時保留耳機回報的順序和其他鍵。可編輯手勢取自目前配置的自訂動作清單，僅開放單擊的四種降噪組合和連點的音量／無功能選項。固定動作直接顯示用途。延伸參數以配置編號為單位，讀取最新動作表後更新選定欄位，再核對整張表。能力表中固定與可編輯動作的數量位於兩組動作資料之前。[上游編碼定義](https://github.com/mos9527/SonyHeadphonesClient/blob/6f6101fd35454a95edad4d263cf7f7999ac55b77/libmdr/src/ProtocolV2T1CustomSerialization.cpp)
 
 ## 回讀提示、切換狀態與被動診斷
 
@@ -82,6 +89,6 @@ App 只在 `FC` 能力及有效回報後啟用三個已知選項。沒有本機�
 
 - 本版沒有實體耳機連線；聚焦人聲、三種靈敏度寫入與原功能均待實機回歸。
 - LE Audio／LC3、音訊與控制並行、Sound Connect 共存、multipoint 與各廠背景限制均待實機。
-- 上游擷取與本機模擬測試不等於本版全部功能、長期穩定性及音訊並行已驗證。觸控配置、其他 Sony 型號尚未支援。
+- 左右耳配置、降噪切換組合、固定／可編輯的連點功能均待目標韌體實機驗證。其他 Sony 型號尚未支援。
 - 未實作強制接管另一個控制 App、韌體更新、重設、解除配對、位置感知或雲端同步。
 

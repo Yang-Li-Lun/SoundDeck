@@ -1,18 +1,121 @@
 package dev.sounddeck
 
 import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.sounddeck.control.SoundDeckWidget
+import dev.sounddeck.control.sameShortcutDisplay
 import dev.sounddeck.data.*
 import dev.sounddeck.protocol.*
 import org.junit.Assert.*
 import org.junit.Test
 
 class WidgetLayoutTest {
+    @Test fun pressingAndWaitingKeepWidgetControlsInPlace() {
+        val instrument = InstrumentationRegistry.getInstrumentation()
+        instrument.runOnMainSync {
+            val context = instrument.targetContext
+            val ready = HeadphoneState(connection = ConnectionState.READY, functions = setOf(0x6b, 0x50),
+                noiseSettled = true, noise = NoiseState(NoiseMode.AMBIENT, 12, false, 1),
+                eqAvailable = true, eq = SonyEvent.Equalizer(0xa1, emptyList()),
+                eqCapability = SonyEvent.EqCapability(6, 21, listOf(EqPreset(0xa1, ""), EqPreset(0xa2, ""))))
+            val commands = listOf(R.id.widget_anc, R.id.widget_ambient, R.id.widget_off,
+                R.id.widget_eq_previous, R.id.widget_eq_next) + SoundDeckWidget.tickIds.toList()
+            for (expanded in listOf(false, true)) {
+                val root = SoundDeckWidget.render(context, ready, expanded).apply(context, FrameLayout(context))
+                val density = context.resources.displayMetrics.density
+                val width = (360 * density).toInt()
+                val height = ((if (expanded) 300 else 180) * density).toInt()
+                fun layout() {
+                    root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
+                    root.layout(0, 0, width, height)
+                }
+                layout()
+                val before = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                val frame = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                root.draw(Canvas(before))
+                for (id in commands + listOf(R.id.widget_title, R.id.widget_status)) {
+                    val button = root.findViewById<View>(id)
+                    assertTrue(button.isEnabled && button.isClickable)
+                    assertNull(button.stateListAnimator)
+                    button.isPressed = true
+                    frame.eraseColor(0)
+                    root.draw(Canvas(frame))
+                    assertTrue("Pressed ${context.resources.getResourceEntryName(id)}", before.sameAs(frame))
+                    button.isPressed = false
+                }
+                SoundDeckWidget.render(context, ready.copy(pending = "等待確認"), expanded).reapply(context, root)
+                layout()
+                // The status above the controls is allowed to change while the headset replies.
+                val top = root.findViewById<View>(R.id.widget_modes).top
+                frame.eraseColor(0)
+                root.draw(Canvas(frame))
+                assertTrue(Bitmap.createBitmap(before, 0, top, width, height - top)
+                    .sameAs(Bitmap.createBitmap(frame, 0, top, width, height - top)))
+                commands.forEach { assertFalse(root.findViewById<View>(it).isEnabled) }
+            }
+        }
+    }
+
+    @Test fun shortcutsOnlyRefreshForChangesTheyDisplayOrActOn() {
+        val state = HeadphoneState(connection = ConnectionState.READY, functions = setOf(0x50),
+            eqAvailable = true, eq = SonyEvent.Equalizer(0xa1, List(6) { 10 }),
+            eqCapability = SonyEvent.EqCapability(6, 21, listOf(EqPreset(0xa1, ""), EqPreset(0xa2, ""))))
+        assertTrue(state.sameShortcutDisplay(state.copy(updatedAt = 3, diagnostics = listOf("trace"),
+            eq = SonyEvent.Equalizer(0xa1, List(6) { 8 }), eqTarget = ControlAction.Equalizer(0xa1, List(6) { 9 }))))
+        assertFalse(state.sameShortcutDisplay(state.copy(pending = "等待確認")))
+        assertFalse(state.sameShortcutDisplay(state.copy(left = BatteryReading(80, false))))
+        assertFalse(state.sameShortcutDisplay(state.copy(eq = SonyEvent.Equalizer(0xa2, List(6) { 10 }))))
+        assertFalse(state.sameShortcutDisplay(state.copy(eqAvailable = false)))
+        assertFalse(state.sameShortcutDisplay(state.copy(connection = ConnectionState.DISCONNECTED)))
+    }
+
+    @Test fun selectedModeKeepsAnEvenGapAroundThePill() {
+        val instrument = InstrumentationRegistry.getInstrumentation()
+        instrument.runOnMainSync {
+            val context = instrument.targetContext
+            val density = context.resources.displayMetrics.density
+            val ready = HeadphoneState(connection = ConnectionState.READY, functions = setOf(0x6b), noiseSettled = true)
+            val gap = context.resources.getDimensionPixelSize(R.dimen.widget_mode_inset)
+            fun View.fillBounds(): android.graphics.Rect {
+                var shape = background
+                shape.setBounds(0, 0, width, height)
+                while (shape is android.graphics.drawable.InsetDrawable) shape = requireNotNull(shape.drawable)
+                assertEquals(context.resources.getDimension(R.dimen.widget_button_radius),
+                    (shape as android.graphics.drawable.GradientDrawable).cornerRadius, 1f)
+                return android.graphics.Rect(shape.bounds)
+            }
+            for ((expanded, heightDp) in listOf(false to 180, true to 278, true to 360)) {
+                val width = (360 * density).toInt()
+                val height = (heightDp * density).toInt()
+                for ((mode, id) in listOf(NoiseMode.ANC to R.id.widget_anc,
+                    NoiseMode.AMBIENT to R.id.widget_ambient, NoiseMode.OFF to R.id.widget_off)) {
+                    val state = ready.copy(noise = NoiseState(mode, 12, false, 1))
+                    val root = SoundDeckWidget.render(context, state, expanded).apply(context, FrameLayout(context))
+                    root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
+                    root.layout(0, 0, width, height)
+                    val track = root.findViewById<View>(R.id.widget_modes).fillBounds()
+                    val option = root.findViewById<View>(id)
+                    val indicator = root.findViewById<View>(R.id.widget_mode_indicator)
+                    val fill = indicator.fillBounds().apply { offset(indicator.left, indicator.top) }
+                    assertEquals(track.top + gap, fill.top)
+                    assertEquals(track.bottom - gap, fill.bottom)
+                    assertEquals(option.left + gap, fill.left)
+                    assertEquals(option.right - gap, fill.right)
+                    if (mode == NoiseMode.ANC) assertEquals(track.left + gap, fill.left)
+                    if (mode == NoiseMode.OFF) assertEquals(track.right - gap, fill.right)
+                }
+            }
+        }
+    }
+
     private fun View.findViewsWithTextCount(value: String): Int {
         val matches=ArrayList<View>()
         findViewsWithText(matches,value,View.FIND_VIEWS_WITH_TEXT)
@@ -161,7 +264,9 @@ class WidgetLayoutTest {
                     val views=mutableListOf<View>()
                     fun collect(view: View) {
                         views+=view
-                        if(view is ViewGroup) for(index in 0 until view.childCount) collect(view.getChildAt(index))
+                        // Only the decorative layer inside the stationary track may move.
+                        if(view is ViewGroup && view.id != R.id.widget_mode_motion)
+                            for(index in 0 until view.childCount) collect(view.getChildAt(index))
                     }
                     collect(root)
                     return views.map { view -> android.graphics.Rect().also {

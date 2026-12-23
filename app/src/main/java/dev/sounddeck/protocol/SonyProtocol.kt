@@ -1,6 +1,6 @@
 package dev.sounddeck.protocol
 
-/** Deliberately limited to MDR v2 table 1, capability 0x6b for NC/ambient control. */
+/** MDR v2 Table 1 controls. */
 object SonyProtocol {
     const val SERVICE_UUID = "956c7b26-d49a-4ba8-b03f-b17d393cb6e2"
     val protocol = bytes(0x00, 0)
@@ -29,9 +29,9 @@ object SonyProtocol {
         require(preview in 0..1)
         return bytes(0xf8, 0x0c, if (enabled) 0 else 1, preview)
     }
-    fun setSpeakSensitivity(current: SpeakSettings, sensitivity: SpeakSensitivity): ByteArray {
-        require(current.modeOutTime in 0..3)
-        return bytes(0xfc, 0x0c, sensitivity.code, current.modeOutTime)
+    fun setSpeakSettings(value: SpeakSettings): ByteArray {
+        require(value.modeOutTime in 0..3)
+        return bytes(0xfc, 0x0c, value.sensitivity.code, value.modeOutTime)
     }
     fun setEq(preset: Int, bands: List<Int> = emptyList()): ByteArray {
         require(preset in 0..255 && (bands.isEmpty() || bands.size == 6))
@@ -49,6 +49,16 @@ object SonyProtocol {
         if (p.size < 2) return null
         val b = p.map { it.u() }
         fun exact(n: Int) = b.size == n
+        if (b[0] in listOf(0x13, 0x15) && b[1] == 1) {
+            if (!exact(4)) return null
+            return SonyEvent.EarConnection(
+                EarLink.fromWire(b[2]) ?: return null,
+                EarLink.fromWire(b[3]) ?: return null,
+            )
+        }
+        if (b[0] in 0xf1..0xfd && b[1] in listOf(3, 0x0e)) return TouchProtocol.parse(b)
+        if (b[0] in listOf(0x67, 0x69) && b[1] == 0x30 && exact(3))
+            return NoiseCycle.entries.find { it.code == b[2] }?.let { TouchProtocol.Cycle(it) }
         return when (b[0]) {
             0x01 -> if (exact(8) && b[1] == 0 && b[6] in 0..1 && b[7] in 0..1)
                 SonyEvent.Protocol(b.subList(2, 6).fold(0L) { a, v -> (a shl 8) or v.toLong() }, b[6] == 0) else null
@@ -110,7 +120,6 @@ object SonyProtocol {
 
 enum class NoiseMode(val label: String) { ANC("降噪"), AMBIENT("環境聲音"), OFF("關閉") }
 enum class SpeakSensitivity(val code: Int, val label: String) { AUTO(0, "自動"), HIGH(1, "高靈敏度"), LOW(2, "低靈敏度") }
-/** modeOutTime is preserved from the device; SoundDeck does not expose a timeout control. */
 data class SpeakSettings(val sensitivity: SpeakSensitivity, val modeOutTime: Int)
 data class NoiseState(val mode: NoiseMode, val level: Int, val voice: Boolean, val wireMode: Int)
 data class BatteryReading(val percent: Int?, val charging: Boolean?, val threshold: Int? = null,
@@ -120,7 +129,16 @@ data class BatteryReading(val percent: Int?, val charging: Boolean?, val thresho
 data class EqPreset(val id: Int, val name: String) {
     val displayName get() = EqPresetNames.label(id, name)
 }
+enum class EarLink(val code: Int) {
+    DISCONNECTED(0), CONNECTED(1), UNKNOWN(0xff);
+
+    companion object {
+        fun fromWire(code: Int) = entries.find { it.code == code }
+    }
+}
+
 sealed interface SonyEvent {
+    data class EarConnection(val left: EarLink, val right: EarLink): SonyEvent
     data class Protocol(val version: Long, val table1: Boolean): SonyEvent
     data class Functions(val values: Set<Int>): SonyEvent
     data class Identity(val type: Int, val value: String): SonyEvent

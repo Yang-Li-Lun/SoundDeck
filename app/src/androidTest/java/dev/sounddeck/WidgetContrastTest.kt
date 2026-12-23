@@ -56,8 +56,9 @@ class WidgetContrastTest {
                 val host=context(dark)
                 val cached=SoundDeckWidget.render(context(!dark),state,true)
                 val root=cached.apply(host,FrameLayout(host))
+                assertEquals(host.getColor(R.color.widget_on_selected), root.findViewById<TextView>(R.id.widget_ink_ambient).currentTextColor)
                 for(id in listOf(R.id.widget_ambient,R.id.widget_eq_previous,R.id.widget_eq_next)) {
-                    assertEquals(host.getColor(if(id == R.id.widget_ambient) R.color.widget_on_selected else R.color.widget_text),root.findViewById<TextView>(id).currentTextColor)
+                    assertEquals(host.getColor(R.color.widget_text),root.findViewById<TextView>(id).currentTextColor)
                 }
                 assertEquals(host.getColor(R.color.widget_selected),root.findViewById<TextView>(R.id.widget_tick_12).currentTextColor)
             }

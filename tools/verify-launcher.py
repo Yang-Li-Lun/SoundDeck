@@ -32,7 +32,10 @@ def capture(name):
     return ET.parse(path).getroot()
 def find(root,id): return next(n for n in root.iter('node') if n.attrib.get('resource-id')=='dev.sounddeck:id/'+id)
 def opened(root): return any(n.attrib.get('package')=='dev.sounddeck' and n.attrib.get('text')=='SoundDeck' for n in root.iter('node'))
-assert 'SoundDeck_Api36' in adb('emu','avd','name').splitlines()
+if not __debug__:
+    raise RuntimeError('Launcher checks require Python assertions. Disable optimization.')
+if 'SoundDeck_Api36' not in adb('emu','avd','name').splitlines():
+    raise RuntimeError('Only the SoundDeck test AVD is allowed.')
 OUT.mkdir(parents=True,exist_ok=True)
 size=shell('wm','size');density=shell('wm','density');font=shell('settings','get','system','font_scale');night=shell('cmd','uimode','night')
 sizeRestore=re.search(r'Override size: (\S+)',size);densityRestore=re.search(r'Override density: (\d+)',density)

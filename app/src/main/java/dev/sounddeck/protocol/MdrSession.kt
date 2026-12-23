@@ -20,6 +20,7 @@ class MdrSession(
     private val onEvent: (SonyEvent) -> Unit,
     diagnostic: (String) -> Unit = {},
     private val timeoutMs: Long = 4000,
+    private val onRoundTrip: (Long) -> Unit = {},
 ) : Closeable {
     private val transactions = Mutex()
     private val writes = Mutex()
@@ -80,6 +81,7 @@ class MdrSession(
         try {
             diagnostics.record(context.operation, context.id,
                 "REQUEST_BEGIN txSeq=$sequence expectedAck=${1 - sequence} expectedReply=${responseCommand?.let { MdrDiagnostics.hex(it) } ?: "none"}")
+            val started = System.nanoTime()
             withTimeout(timeoutMs) {
                 send(MdrFrame(MdrCodec.DATA, sequence, payload))
                 acknowledgment.await()
@@ -88,7 +90,10 @@ class MdrSession(
                 if (responseCommand != null) response.await().also {
                     if (SonyProtocol.parse(it) == null) throw IOException("耳機回覆格式不受支援；已停止控制。")
                 } else null
-            }.also { diagnostics.record(context.operation, context.id, "REQUEST_END outcome=completed") }
+            }.also {
+                onRoundTrip(System.nanoTime() - started)
+                diagnostics.record(context.operation, context.id, "REQUEST_END outcome=completed")
+            }
         } catch (e: TimeoutCancellationException) {
             diagnostics.record(context.operation, context.id, "REQUEST_END outcome=timeout ack=${acknowledgment.isCompleted} reply=${response.isCompleted}")
             throw IOException("耳機回覆逾時；控制結果未確認，請重新連線。", e)

@@ -23,6 +23,18 @@ internal data class AudioEndpointSnapshot(
     val groupRead: String = "not_applicable",
 )
 
+internal enum class AudioRelation(val label: String) {
+    ADDRESS("已連線 · 同一配對位址"), GROUP("已連線 · 同一 LE 群組"),
+    EMPTY("未觀察到已連線裝置"), UNKNOWN("無法取得")
+}
+
+internal fun AudioEndpointSnapshot.relation(selected: String): AudioRelation = when {
+    connected.any { it.address.equals(selected, ignoreCase = true) } -> AudioRelation.ADDRESS
+    selectedGroup != null && connected.any { it.group == selectedGroup } -> AudioRelation.GROUP
+    connected.isEmpty() -> AudioRelation.EMPTY
+    else -> AudioRelation.UNKNOWN
+}
+
 internal object AudioEndpointDiagnostics {
     fun lines(snapshot: AudioEndpointSnapshot, selected: String, aliases: EndpointAliases): List<String> {
         val selectedId = aliases.id(selected)

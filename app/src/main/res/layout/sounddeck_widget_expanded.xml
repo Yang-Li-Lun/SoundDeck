@@ -27,11 +27,7 @@
             </LinearLayout>
         </LinearLayout>
     </LinearLayout>
-    <LinearLayout android:layout_width="match_parent" android:layout_height="48dp" android:layout_weight="0.5" android:orientation="horizontal" android:id="@+id/widget_modes" android:paddingHorizontal="2dp" android:paddingVertical="0dp" android:background="@drawable/widget_button">
-        <TextView android:layout_width="0dp" android:layout_height="match_parent" style="@style/Widget.SoundDeck.Text" android:id="@+id/widget_anc" android:text="@string/anc" android:layout_weight="1" android:paddingHorizontal="2dp" android:paddingVertical="0dp" />
-        <TextView android:layout_width="0dp" android:layout_height="match_parent" style="@style/Widget.SoundDeck.Text" android:id="@+id/widget_ambient" android:text="@string/ambient" android:layout_weight="1" android:paddingHorizontal="2dp" android:paddingVertical="0dp" />
-        <TextView android:layout_width="0dp" android:layout_height="match_parent" style="@style/Widget.SoundDeck.Text" android:id="@+id/widget_off" android:text="@string/off" android:layout_weight="1" android:paddingHorizontal="2dp" android:paddingVertical="0dp" />
-    </LinearLayout>
+    <include layout="@layout/widget_modes" android:layout_width="match_parent" android:layout_height="48dp" android:layout_weight="0.5" />
     <FrameLayout android:layout_width="match_parent" android:layout_height="37dp" android:layout_weight="2" android:id="@+id/widget_levels">
         <LinearLayout android:layout_width="match_parent" android:layout_height="3dp" android:layout_gravity="center_vertical" android:translationY="-12dp" android:orientation="horizontal">
             <ProgressBar android:layout_width="0dp" android:layout_height="3dp" style="?android:attr/progressBarStyleHorizontal" android:id="@+id/widget_track" android:layout_weight="19" android:progressDrawable="@drawable/widget_track" android:importantForAccessibility="no" />

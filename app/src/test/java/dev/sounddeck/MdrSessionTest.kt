@@ -30,18 +30,23 @@ class MdrSessionTest {
         var responseSequence = 0
         val transport = ScriptedTransport { frame -> ack(frame); response(responseSequence, 0x67, 0x17, 1, 1, 0, 0, 12); responseSequence = 1 - responseSequence }
         val events = CopyOnWriteArrayList<SonyEvent>()
-        MdrSession(transport, { events.add(it) }).useSession {
+        val successfulTrips = mutableListOf<Long>()
+        MdrSession(transport, { events.add(it) }, onRoundTrip = { successfulTrips.add(it) }).useSession {
             request(SonyProtocol.noise, 0x67)
             request(SonyProtocol.noise, 0x67)
         }
         assertEquals(listOf(0, 1), transport.writes.filter { it.type == 12 }.map { it.sequence })
         assertEquals(listOf(1, 0), transport.writes.filter { it.type == 1 }.map { it.sequence })
         assertEquals(2, events.size); assertTrue(transport.closed)
+        assertEquals(2, successfulTrips.size); assertTrue(successfulTrips.all { it > 0 })
     }
     @Test fun ackAloneNeverCreatesStateOrConfirmsRead() = runBlocking {
         val transport = ScriptedTransport { frame -> ack(frame) }
         val events = CopyOnWriteArrayList<SonyEvent>()
-        val result = runCatching { MdrSession(transport, { events.add(it) }, timeoutMs = 120).useSession { request(SonyProtocol.noise, 0x67) } }
+        val trips = mutableListOf<Long>()
+        val result = runCatching { MdrSession(transport, { events.add(it) }, timeoutMs = 120,
+            onRoundTrip = { trips.add(it) }).useSession { request(SonyProtocol.noise, 0x67) } }
+        assertTrue(trips.isEmpty())
         assertTrue(result.exceptionOrNull() is IOException); assertTrue(events.isEmpty()); assertTrue(transport.closed)
     }
     @Test fun staleAckDoesNotAdvanceTransaction() = runBlocking {

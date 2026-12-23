@@ -25,6 +25,7 @@ class ExtendedControllerTest {
             commands += f.payload
             input.send(MdrCodec.encode(MdrFrame(MdrCodec.ACK, 1 - f.sequence, byteArrayOf())))
             val reply = when (f.payload[0].u()) {
+                0x12 -> bytes(0x13, 1, 1, 0)
                 0x22 -> if (f.payload[1].u() == 9) bytes(0x23, 9, 70, 0, 80, 1, 20, 25) else bytes(0x23, 10, 90, 0, 30)
                 0x52 -> bytes(0x53, 0, 0)
                 0x56 -> bytes(0x57, 0, eq, bands.size) + bands.map { it.toByte() }.toByteArray()
@@ -43,6 +44,13 @@ class ExtendedControllerTest {
         MdrSession(wire, { s = s.receive(it, 1) }).useSession { SonyController({s}, {}).refresh(this) }
         assertEquals(listOf(9, 10), wire.commands.map { it[1].u() })
         assertEquals(70, s.left?.percent); assertEquals(80, s.right?.percent); assertEquals(90, s.case?.percent)
+    }
+    @Test fun refreshReadsEarConnectionWhenAdvertised() = runBlocking {
+        var state = HeadphoneState(connection = ConnectionState.READY, functions = setOf(0x11))
+        val wire = Wire()
+        MdrSession(wire, { state = state.receive(it, 1) }).useSession { SonyController({state}, {}).refresh(this) }
+        assertArrayEquals(bytes(0x12, 1), wire.commands.single())
+        assertEquals("僅左耳已連線", state.connectionLabel)
     }
     @Test fun widgetLevelStepReadsLatestAndKeepsVoiceThenConfirms() = runBlocking {
         var s = HeadphoneState(connection = ConnectionState.READY, functions = setOf(0x6b), noise = NoiseState(NoiseMode.AMBIENT, 3, false, 1))

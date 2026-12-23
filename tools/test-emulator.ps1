@@ -6,6 +6,8 @@ New-Item -ItemType Directory -Force -Path (Join-Path $projectRoot 'evidence/runt
 Push-Location $projectRoot
 try {
     if (!$SkipBuild) { & ./tools/build.ps1 -Tasks @(':app:assembleDebug', ':app:assembleDebugAndroidTest') }
+    $avd = & adb -s $Serial emu avd name
+    if ($LASTEXITCODE -ne 0 -or $avd -cnotcontains 'SoundDeck_Api36') { throw 'Only the SoundDeck test AVD is allowed.' }
     if ((& adb -s $Serial shell getprop sys.boot_completed).Trim() -ne '1') { throw 'Emulator is not ready.' }
     & adb -s $Serial install -r app/build/outputs/apk/debug/app-debug.apk
     if ($LASTEXITCODE -ne 0) { throw 'App installation failed.' }

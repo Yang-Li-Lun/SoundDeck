@@ -7,6 +7,7 @@ import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -33,6 +34,7 @@ private val Dark = darkColorScheme(
     onSurfaceVariant = Color(0xffbec8b6), outlineVariant = Color(0xff414d3b),
 )
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable fun SoundDeckTheme(theme: String = "system", dynamic: Boolean = true, content: @Composable () -> Unit) {
     val dark = when(theme) { "dark" -> true; "light" -> false; else -> isSystemInDarkTheme() }
     val context = LocalContext.current
@@ -48,7 +50,9 @@ private val Dark = darkColorScheme(
     val scheme = if (dynamic && Build.VERSION.SDK_INT >= 31) {
         if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
     } else if (dark) Dark else Light
-    MaterialTheme(colorScheme = scheme, content = content)
+    MaterialTheme(colorScheme = scheme) {
+        CompositionLocalProvider(LocalRippleConfiguration provides null, content = content)
+    }
 }
 
 private tailrec fun Context.activityOrNull(): Activity? = when (this) {

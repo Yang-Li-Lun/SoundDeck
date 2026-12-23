@@ -5,12 +5,24 @@ import android.annotation.SuppressLint
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.content.Context
+import android.content.BroadcastReceiver
+import android.content.Intent
+import android.content.IntentFilter
+import android.bluetooth.BluetoothA2dp
+import android.bluetooth.BluetoothLeAudio
+import android.bluetooth.BluetoothProfile
+import androidx.core.content.IntentCompat
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import dev.sounddeck.protocol.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -19,6 +31,7 @@ import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 
 data class PairedHeadphone(val name: String, val address: String, val radio: DeviceRadio,
                            val cachedServices: Set<String>, val label: String,
@@ -45,9 +58,71 @@ class HeadphoneRepository(private val context: Context) {
     private val foregroundPolicy = ForegroundConnectionPolicy()
     private val successfulConnections = SuccessfulConnectionStore(preferences)
     private val endpointAliases = EndpointAliases()
+    internal val insights = HeadphoneInsights(context)
+    internal val historyDevice get() = selectedAddress?.let(insights::deviceKey)
+    @Volatile private var activeAttempt: String? = null
     private val controlServices = MutableStateFlow<Set<Any>>(emptySet())
     val selectedAddress get() = preferences.getString("address", null)
     val controlPreference get() = runCatching { ControlPreference.valueOf(preferences.getString("controlPreference", "AUTO")!!) }.getOrDefault(ControlPreference.AUTO)
+
+    // Application-scoped receiver. Records only OS transitions for the selected address while this process exists.
+    private val audioChanges = MutableStateFlow(0L)
+    private val audioReceiver = object : BroadcastReceiver() {
+        @SuppressLint("MissingPermission")
+        override fun onReceive(context: Context, intent: Intent) {
+            audioChanges.update { it + 1 }
+            val channel = when (intent.action) {
+                BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED -> LinkChannel.A2DP
+                BluetoothLeAudio.ACTION_LE_AUDIO_CONNECTION_STATE_CHANGED -> LinkChannel.LE_AUDIO
+                else -> return
+            }
+            val event = when (intent.getIntExtra(BluetoothProfile.EXTRA_STATE, -1)) {
+                BluetoothProfile.STATE_CONNECTED -> LinkEvent.CONNECT
+                BluetoothProfile.STATE_DISCONNECTED -> LinkEvent.DISCONNECT
+                else -> return
+            }
+            if (!hasPermission()) return
+            val device = IntentCompat.getParcelableExtra(intent, BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+            val address = selectedAddress ?: return
+            if (device?.address.equals(address, ignoreCase = true))
+                insights.link(insights.deviceKey(address), System.currentTimeMillis(), channel, event)
+        }
+    }
+    init {
+        val filter = IntentFilter(BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED).apply {
+            addAction(android.bluetooth.BluetoothAdapter.ACTION_STATE_CHANGED)
+            if (Build.VERSION.SDK_INT >= 33) addAction(BluetoothLeAudio.ACTION_LE_AUDIO_CONNECTION_STATE_CHANGED)
+        }
+        ContextCompat.registerReceiver(context.applicationContext, audioReceiver, filter, ContextCompat.RECEIVER_EXPORTED)
+        scope.launch {
+            state.map { listOfNotNull(it.earsElapsed, it.caseElapsed).minOrNull() }
+                .distinctUntilChanged().collectLatest { oldest ->
+                    if (oldest != null) {
+                        delay((oldest + BATTERY_FRESH_MS - SystemClock.elapsedRealtime()).coerceAtLeast(0))
+                        expireBattery()
+                    }
+                }
+        }
+    }
+
+    private fun expireBattery() = mutable.update { it.expireBattery(SystemClock.elapsedRealtime()) }
+
+    /** While the details screen is visible, sample Android's profile service on changes to audio connections. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @SuppressLint("MissingPermission")
+    internal fun audioProfiles(address: String?) = audioChanges.mapLatest {
+        val profiles = java.util.concurrent.ConcurrentHashMap<String, AudioRelation>()
+        if (address != null && hasPermission()) {
+            try {
+                val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
+                if (adapter?.isEnabled == true)
+                    AndroidAudioEndpointDiagnostics(context, adapter, adapter.getRemoteDevice(address), endpointAliases,
+                        {}, { name, relation -> profiles[name] = relation }).capture()
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (_: RuntimeException) { profiles.clear() }
+        }
+        System.currentTimeMillis() to profiles.toMap()
+    }
 
     fun setControlPreference(value: ControlPreference) { preferences.edit().putString("controlPreference", value.name).apply() }
     fun hasPermission() = Build.VERSION.SDK_INT < 31 || ContextCompat.checkSelfPermission(context,
@@ -75,7 +150,7 @@ class HeadphoneRepository(private val context: Context) {
         foregroundPolicy.manualAction()
         if (recovering) disconnect(manual = false)
     }
-    fun foregroundStarted() = foregroundPolicy.enter()
+    fun foregroundStarted() { expireBattery(); foregroundPolicy.enter() }
     fun foregroundStopped() {
         foregroundPolicy.leave()
         if (recovering) disconnect(manual = false)
@@ -128,6 +203,7 @@ class HeadphoneRepository(private val context: Context) {
         val profile = DeviceProfiles.advertised(chosen.name) ?: return
         preferences.edit().putString("address", chosen.address).apply()
         val generation = ++connectionGeneration
+        val deviceKey = insights.deviceKey(chosen.address)
         mutable.value = HeadphoneState(connection = ConnectionState.CONNECTING, endpointLabel = chosen.label)
         records.forEach { diagnostic("Paired ${it.label} radio=${it.radio} cachedServices=${it.cachedServices.sorted().joinToString()}") }
         val routes = ControlRoute.plan(chosen.radio, chosen.cachedServices, preferred)
@@ -167,9 +243,18 @@ class HeadphoneRepository(private val context: Context) {
                                     BluetoothTransport(device, profile)
                                 }
                             }
-                            val wire = MdrSession(transport,
-                                { event -> mutable.update { if (generation == connectionGeneration) it.receive(event, System.currentTimeMillis()) else it } },
-                                { text -> if (generation == connectionGeneration) diagnostic(text) })
+                            val attemptId = UUID.randomUUID().toString()
+                            activeAttempt = attemptId
+                            var linkVerified = false
+                            val wire = MdrSession(transport, { event ->
+                                val now = System.currentTimeMillis()
+                                val elapsed = SystemClock.elapsedRealtime()
+                                mutable.update { if (generation == connectionGeneration) it.receive(event, now, elapsed) else it }
+                                if (generation == connectionGeneration && event is SonyEvent.Battery && DeviceProfiles.find(state.value.model) == profile)
+                                    insights.record(deviceKey, attemptId, now, elapsed, event) { activeAttempt == attemptId }
+                            }, { text -> if (generation == connectionGeneration) diagnostic(text) }, onRoundTrip = { nanos ->
+                                insights.timing.update { it?.copy(count = it.count + 1, totalNanos = it.totalNanos + nanos) }
+                            })
                             session = wire
                             wire.recordDiagnostic("CONTROL_ENDPOINT $endpointContext route=$route")
                             // A separate diagnostic job never delays an MDR request or changes endpoint selection.
@@ -181,6 +266,7 @@ class HeadphoneRepository(private val context: Context) {
                                 catch (_: Exception) { wire.recordDiagnostic("AUDIO_ENDPOINT status=read_failed relation=unknown") }
                             }
                             try { wire.useSession {
+                                insights.timing.value = ControlTiming(SystemClock.elapsedRealtime())
                                 mutable.update { it.copy(connection = ConnectionState.SYNCING) }
                                 val protocolInfo = SonyProtocol.parse(request(SonyProtocol.protocol, 0x01)!!) as? SonyEvent.Protocol
                                 if (protocolInfo?.table1 != true) throw IdentityRejected("耳機未回報支援的 MDR v2 Table 1。")
@@ -192,6 +278,8 @@ class HeadphoneRepository(private val context: Context) {
                                 if (state.value.functions?.contains(0x50) == true) request(SonyProtocol.eqCapability, 0x51)
                                 controller.refresh(this)
                                 established()
+                                linkVerified = true
+                                insights.link(deviceKey, System.currentTimeMillis(), LinkChannel.control(route), LinkEvent.CONNECT)
                                 // A failed selection must never replace the last verified control endpoint.
                                 successfulConnections.record(chosen.address, route)
                                 verified = true
@@ -224,7 +312,12 @@ class HeadphoneRepository(private val context: Context) {
                                         mutable.update { it.copy(pending = null, eqTarget = null) }
                                     }
                                 }
-                            } } finally { audioSnapshot.cancel() }
+                            } } finally {
+                                activeAttempt = null
+                                insights.timing.value = null
+                                if (linkVerified) insights.link(deviceKey, System.currentTimeMillis(), LinkChannel.control(route), LinkEvent.DISCONNECT)
+                                audioSnapshot.cancel()
+                            }
                         }
                     } finally {
                         // useSession has closed the transport and joined its reader before another attempt.
@@ -254,6 +347,7 @@ class HeadphoneRepository(private val context: Context) {
         if (manual) foregroundPolicy.manualAction()
         if (recovering) diagnostic("Recovery cancelled: ${if (manual) "manual disconnect" else "lifecycle/power/selection"}")
         connectionGeneration++
+        activeAttempt = null
         session?.close()
         job?.cancel()
         equalizerUpdates.clear()
